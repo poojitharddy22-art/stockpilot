@@ -91,7 +91,8 @@ with closing(sqlite3.connect(config.DB_PATH)) as conn:
     suppliers.to_sql("suppliers", conn, if_exists="replace", index=False)
     inventory.to_sql("inventory", conn, if_exists="replace", index=False)
     sales.to_sql("sales", conn, if_exists="replace", index=False)
-    answer_key.to_sql("answer_key", conn, if_exists="replace", index=False)
+    answer_key.to_sql("answer_key", conn, if_exists="replace", index=False),
+    conn.execute("DROP TABLE IF EXISTS open_orders")   # fresh data = nothing is on the way
     # An INDEX is like the index at the back of a book: it lets the database
     # find one product's sales quickly instead of reading every row.
     conn.execute("CREATE INDEX IF NOT EXISTS idx_sales_sku_date ON sales (sku, date)")

@@ -11,7 +11,7 @@ The agent can only PROPOSE orders (save_drafts). Only a human decision
 import json
 from datetime import datetime
 
-from src import config
+from src import config, open_orders
 from src.audit import log_event
 
 PENDING = config.OUTBOX_DIR / "pending"
@@ -48,7 +48,19 @@ def render_email(order: dict) -> str:
 
 
 def save_drafts(drafts: list) -> list:
-    """Save each drafted order as a PENDING file pair (.json data + .txt email)."""
+    """
+    Save each drafted order as a PENDING file pair (.json data + .txt email).
+
+    A new run REPLACES all older pending drafts: stock and orders have changed
+    since they were written, so a leftover draft could order something twice.
+    """
+    fresh = {order["supplier_id"] for order in drafts}
+    for old in sorted(PENDING.glob("*.json")):
+        if old.stem not in fresh:
+            old.unlink()
+            (PENDING / f"{old.stem}.txt").unlink(missing_ok=True)
+            log_event("draft_superseded", supplier_id=old.stem)
+
     saved = []
     for order in drafts:
         sid = order["supplier_id"]
@@ -104,7 +116,12 @@ def approve(supplier_id: str) -> dict:
     filing the email in outbox/sent/.
     """
     record = _finish(supplier_id, SENT, "approved")
-    log_event("order_approved", supplier_id=supplier_id, total=record["order"]["order_total"])
+    # Remember it as "on the way", so the next stock check doesn't order it again.
+    # (order_ref matches the name of the file filed in outbox/sent/)
+    order_ref = f"{datetime.fromisoformat(record['decided_at']):%Y%m%d-%H%M%S}_{supplier_id}"
+    open_orders.record_order(record["order"], order_ref, record["decided_at"])
+    log_event("order_approved", supplier_id=supplier_id, total=record["order"]["order_total"],
+              order_ref=order_ref)
     return record
 
 

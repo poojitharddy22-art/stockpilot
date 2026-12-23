@@ -16,7 +16,7 @@ from contextlib import closing
 
 import pandas as pd
 
-from src import config
+from src import config, open_orders
 
 # ---- Business rules (easy to change, and easy to explain in an interview) ----
 WINDOW_DAYS = 14        # how many recent days we average to estimate demand
@@ -68,7 +68,7 @@ def get_supplier(supplier_id: str) -> dict:
 
 
 # ------------------------------------------------------------ TOOL 3
-def analyze_stock() -> list:
+def analyze_stock(include_on_order: bool = True) -> list:
     """
     The "brain" of the math. For every product work out:
       - how fast it sells,
@@ -76,6 +76,10 @@ def analyze_stock() -> list:
       - whether that's a problem given the supplier's lead time,
       - how many units to order if so.
     Results are sorted with the most urgent first.
+
+    Stock that is already ORDERED (approved, not yet arrived) counts as covered:
+    status and order quantities use "inventory position" = shelf + on order.
+    (include_on_order=False ignores open orders; the evaluation script uses that.)
     """
     # JOIN: attach each product's supplier lead time to the product row
     products = _query("""
@@ -99,6 +103,7 @@ def analyze_stock() -> list:
         GROUP BY s.sku
     """, params={"w14": f"-{WINDOW_DAYS} days", "w7": "-7 days", "w30": "-30 days"})
     demand = demand.set_index("sku")
+    on_order_map = open_orders.on_order_totals() if include_on_order else {}
 
     results = []
     for p in products.itertuples():
@@ -120,19 +125,24 @@ def analyze_stock() -> list:
         rising = avg_baseline > 0 and avg_7 > RISING_THRESHOLD * avg_baseline
         lead_time = int(p.lead_time_days)
 
+        # Stock already ordered counts as "ours": inventory position = shelf + on order
+        on_order = int(on_order_map.get(p.sku, 0))
+        position = int(p.stock_on_hand) + on_order
+
         # --- Days of stock left, and a status ---
         if daily_demand == 0:
             days_left = None
             status = "dead_stock"   # nothing sold recently
         else:
-            days_left = round(p.stock_on_hand / daily_demand, 1)
-            if days_left < lead_time:
-                status = "urgent"        # runs out BEFORE a delivery could arrive
-            elif days_left < lead_time + SAFETY_DAYS + (REVIEW_DAYS if rising else 0):
+            days_left = round(p.stock_on_hand / daily_demand, 1)       # what is on the shelf now
+            days_covered = round(position / daily_demand, 1)           # shelf + already on the way
+            if days_covered < lead_time:
+                status = "urgent"        # even with orders on the way, runs out BEFORE a delivery
+            elif days_covered < lead_time + SAFETY_DAYS + (REVIEW_DAYS if rising else 0):
                 # Tight, so order now. Rising demand gets an earlier warning,
                 # because tomorrow's sales will be higher than today's average.
                 status = "reorder_soon"
-            elif days_left > OVERSTOCK_DAYS:
+            elif days_covered > OVERSTOCK_DAYS:
                 status = "overstocked"
             else:
                 status = "ok"
@@ -141,7 +151,7 @@ def analyze_stock() -> list:
         suggested_qty = 0
         if status in ("urgent", "reorder_soon"):
             target_days = lead_time + SAFETY_DAYS + REVIEW_DAYS
-            needed = math.ceil(daily_demand * target_days - p.stock_on_hand)
+            needed = math.ceil(daily_demand * target_days - position)
             # suppliers sell in minimum chunks: round UP to the next multiple
             chunks = max(1, math.ceil(needed / p.min_order_qty))
             suggested_qty = chunks * int(p.min_order_qty)
@@ -151,6 +161,7 @@ def analyze_stock() -> list:
             "product_name": p.product_name,
             "supplier_id": p.supplier_id,
             "stock_on_hand": int(p.stock_on_hand),
+            "on_order": on_order,
             "avg_daily_sales": round(daily_demand, 1),
             "demand_rising": bool(rising),
             "days_of_stock_left": days_left,

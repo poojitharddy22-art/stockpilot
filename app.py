@@ -10,7 +10,7 @@ import time
 import pandas as pd
 import streamlit as st
 
-from src import config, outbox, tool_registry, tools
+from src import config, open_orders, outbox, tool_registry, tools
 from src.agent import run_agent
 from src.pipeline import run_pipeline
 from src.audit import LOG_FILE, log_event
@@ -162,8 +162,8 @@ with tab_stock:
 
     colors = {"urgent": "#f8d7da", "reorder_soon": "#fff3cd", "ok": "#d4edda",
               "overstocked": "#d1ecf1", "dead_stock": "#e2d9f3"}
-    shown = analysis[["sku", "product_name", "stock_on_hand", "avg_daily_sales", "days_of_stock_left",
-                      "supplier_lead_time_days", "status", "suggested_order_qty"]]
+    shown = analysis[["sku", "product_name", "stock_on_hand", "on_order", "avg_daily_sales",
+                      "days_of_stock_left", "supplier_lead_time_days", "status", "suggested_order_qty"]]
     shown = shown.copy()
     shown["days_of_stock_left"] = pd.to_numeric(shown["days_of_stock_left"], errors="coerce")
     styled = (shown.style
@@ -171,7 +171,29 @@ with tab_stock:
               .format({"avg_daily_sales": "{:.1f}", "days_of_stock_left": "{:.1f}"}, na_rep="-"))
     st.dataframe(styled, hide_index=True)
     st.caption("Urgent = will run out before a delivery could arrive. Reorder soon = tight. "
-               "Overstocked = more than 90 days of stock. Dead stock = no recent sales.")
+               "Overstocked = more than 90 days of stock. Dead stock = no recent sales. "
+               "Stock already on order counts as covered.")
+
+    st.markdown("#### Orders on the way")
+    on_the_way = open_orders.list_open()
+    if not on_the_way:
+        st.caption("Nothing is on the way. Approved orders appear here until you mark them received.")
+    for ref in dict.fromkeys(r["order_ref"] for r in on_the_way):   # each order once, in order
+        rows = [r for r in on_the_way if r["order_ref"] == ref]
+        with st.container(border=True):
+            c1, c2 = st.columns([4, 1])
+            c1.markdown(f"**{rows[0]['supplier_name']}** - ordered {rows[0]['ordered_at']}, "
+                        f"expected by {rows[0]['expected_by']}")
+            c1.caption(", ".join(f"{r['quantity']} x {r['product_name']}" for r in rows))
+            if c2.button("Mark received", key=f"recv_{ref}"):
+                res = open_orders.receive(ref)
+                if "error" in res:
+                    st.session_state["flash"] = res["error"]
+                else:
+                    log_event("order_received", order_ref=ref, units=res["units"])
+                    st.session_state["flash"] = (f"Received {res['units']} units from "
+                                                 f"{rows[0]['supplier_name']}. Shelf stock updated.")
+                st.rerun()
 
 # ------------------------------------------------------------------ tab 4: log
 with tab_log:
