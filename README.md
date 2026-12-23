@@ -166,4 +166,4 @@ stockpilot/
 
 ## License
 
-Add your preferred license here (for example MIT).
+MIT. See [LICENSE](LICENSE).
