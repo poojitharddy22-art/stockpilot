@@ -1,0 +1,10 @@
+# The "brain": talks to the local LLM running in Ollama
+ollama
+# Reading CSVs and doing the stock math
+pandas
+# Loads settings from the .env file
+python-dotenv
+# Pretty, colored terminal output (to watch the agent think)
+rich
+# Web UI with Approve / Reject buttons (Stage 7)
+streamlit

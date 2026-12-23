@@ -1,0 +1,30 @@
+# --- Secrets: NEVER push ---
+.env
+
+# --- Virtual environment (huge, and rebuildable from requirements.txt) ---
+.venv/
+venv/
+
+# --- Python junk ---
+__pycache__/
+*.pyc
+
+# --- Agent output (generated, may contain business data) ---
+outbox/*
+logs/*
+!outbox/.gitkeep
+!logs/.gitkeep
+
+# --- Editor / OS files ---
+.vscode/
+.DS_Store
+Thumbs.db
+
+# --- Large model files, just in case ---
+*.gguf
+*.bin
+
+data/stockpilot.db
+
+data/*.db
+data/*.csv
